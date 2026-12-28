@@ -163,8 +163,9 @@ function windowUsage(headers: Record<string, string>, key: string): number | und
  * else the most used one at 90% or more. Healthy windows never set the wait, so a weekly reset
  * cannot stretch a 5h limit and a burst limit falls back to probing. Headers that carry no
  * usage information at all keep the older rule: the latest future reset.
+ * With `certain`, only an exhausted window or an explicit retry-after counts, not a guess.
  */
-export function parseResetHeaders(headers: Record<string, string> | undefined, now: Date): number | undefined {
+export function parseResetHeaders(headers: Record<string, string> | undefined, now: Date, certain = false): number | undefined {
 	if (!headers) return undefined;
 	const nowMs = now.getTime();
 	const lower: Record<string, string> = {};
@@ -183,6 +184,7 @@ export function parseResetHeaders(headers: Record<string, string> | undefined, n
 		if (usage >= 1) { if (exhausted === undefined || t > exhausted) exhausted = t; }
 		else if (usage >= 0.9 && (!hot || usage > hot.usage)) hot = { usage, t };
 	}
+	if (certain) return exhausted ?? retry;
 	return exhausted ?? retry ?? hot?.t ?? (sawUsage ? undefined : latest);
 }
 

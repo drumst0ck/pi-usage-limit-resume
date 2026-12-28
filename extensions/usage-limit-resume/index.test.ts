@@ -786,3 +786,33 @@ test('a scheduled resume honours a dismissal made in another process (S26)', asy
  h.advance(3600_000 + 91_000); await settle();
  assert.equal(c.sent.length, 0);
 });
+
+test('a far reset is marked so that Pi does not retry it, a near one is left to Pi', async t => {
+ const h = harness(t); const msg = { role: 'assistant', stopReason: 'error', errorMessage: '429 {"type":"error","error":{"type":"rate_limit_error","message":"x"}}' };
+ const NON_RETRYABLE = /quota exceeded/i;   // the wording pi-ai refuses to retry
+ await h.headers(3600);
+ const far = h.handlers.message_end({ message: msg }, h.ctx);
+ assert.match(far.message.errorMessage, NON_RETRYABLE); assert.ok(far.message.errorMessage.startsWith(msg.errorMessage)); assert.equal(far.message.stopReason, 'error');
+ await h.headers(30);
+ assert.equal(h.handlers.message_end({ message: msg }, h.ctx), undefined);
+ await h.headers(3600);
+ assert.equal(h.handlers.message_end({ message: { ...msg, errorMessage: 'Connection error.' } }, h.ctx), undefined);
+ assert.equal(h.handlers.message_end({ message: { role: 'user', content: 'usage limit' } }, h.ctx), undefined);
+});
+
+test('pay-as-you-go keys and RPC hosts keep their retries', async t => {
+ const msg = { role: 'assistant', stopReason: 'error', errorMessage: '429 rate_limit_error' };
+ const h = harness(t);
+ for (const c of [h.child({ apiOnly: ['anthropic'] }), h.child({ argv: ['node', 'pi', '--mode', 'rpc'] })]) {
+  await c.headers(3600);
+  assert.equal(c.handlers.message_end({ message: msg }, c.ctx), undefined);
+ }
+});
+
+test('a window that is only nearly used up does not stop the retries of Pi', async t => {
+ const h = harness(t); const msg = { role: 'assistant', stopReason: 'error', errorMessage: '429 rate_limit_error' };
+ const send = (usage: string, status: string) => h.handlers.after_provider_response({ status: 429, headers: {
+  'anthropic-ratelimit-unified-5h-utilization': usage, 'anthropic-ratelimit-unified-5h-status': status, 'anthropic-ratelimit-unified-5h-reset': String(sec(Date.now()) + 4 * 3600) } }, h.ctx);
+ await send('0.92', 'allowed'); assert.equal(h.handlers.message_end({ message: msg }, h.ctx), undefined);
+ await send('1.0', 'rejected'); assert.match(h.handlers.message_end({ message: msg }, h.ctx).message.errorMessage, /quota exceeded/);
+});
