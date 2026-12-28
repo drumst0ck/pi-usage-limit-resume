@@ -89,6 +89,24 @@ test('a usage limit waits for the reset on the SAME model, then continues the ta
  assert.equal(r.continue, true); assert.equal(r.entries[0].type, 'custom_message'); assert.match(r.entries[0].content, /Continue exactly/);
  assert.equal(h.ctx.model, claude); assert.equal(h.switched.length, 0);
 });
+test('after the wait the failed answer is dropped and no prompt is added', async t => {
+ const c = harness(t);
+ const failed = { role: 'assistant', stopReason: 'error', errorMessage: limit };
+ c.handlers.turn_end({ message: failed, messageEntryId: 'e9' });
+ await c.handlers.agent_end({ messages: [failed] }, c.ctx);
+ const entry = (id: string, m: any) => ({ sourceEntry: { id }, messages: [m] });
+ const context = { contextEntries: [entry('e1', { role: 'user', content: 'do it' }), entry('e9', failed)] };
+ const p = c.handlers.agent_before_settle({ outcome: 'error', entries: [], context }, c.ctx);
+ await settle(); c.advance(3 * 3600_000);
+ assert.deepEqual(await p, { continue: true, entries: [{ type: 'context_edit', targetId: 'e9', replacement: null }] });
+});
+
+test('the notices for people never reach the model, the resume prompt does', t => {
+ const h = harness(t); const user = { role: 'user', content: 'x' };
+ const notice = { role: 'custom', customType: 'usage-limit-resume', display: true, content: 'limit reached' }, prompt = { ...notice, display: false };
+ assert.deepEqual(h.handlers.context({ messages: [user, notice, prompt] }).messages, [user, prompt]);
+ assert.equal(h.handlers.context({ messages: [user, prompt] }), undefined);
+});
 test('it never switches models, even when another provider has capacity', async t => {
  const h = harness(t); await h.headers(600);
  const p = h.error(); await settle(); h.advance(700_000); await p;
