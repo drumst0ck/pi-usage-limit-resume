@@ -406,9 +406,11 @@ export default function (pi: ExtensionAPI, options: Options = {}) {
    pendingError = undefined;
    // Drop the failed answer and repeat the same request: the model never sees the interruption. The prompt is only
    // for a conversation that has nothing to answer without it.
-   const rest = (event.context?.contextEntries ?? []).filter((e: any) => e.sourceEntry?.id !== failedEntry).flatMap((e: any) => e.messages ?? []);
+   const all: any[] = event.context?.contextEntries ?? [];
+   const rest = all.filter(e => e.sourceEntry?.id !== failedEntry).flatMap(e => e.messages ?? []);
    const last = rest.filter((m: any) => m?.role !== "system").at(-1);
-   if (failedEntry && last && last.role !== "assistant") return { continue: true, entries: [...(event.entries ?? []), { type: "context_edit", targetId: failedEntry, replacement: null }] };
+   // Pi rejects an edit of an entry it cannot find, and with it the entries of all other extensions.
+   if (all.some(e => e.sourceEntry?.id === failedEntry) && last && last.role !== "assistant") return { continue: true, entries: [...(event.entries ?? []), { type: "context_edit", targetId: failedEntry, replacement: null }] };
    return { continue: true, entries: [...(event.entries ?? []), { type: "custom_message", customType: "usage-limit-resume", content: RESUME_PROMPT, display: false }] };
   }
  });

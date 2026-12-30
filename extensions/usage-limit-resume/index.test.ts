@@ -101,6 +101,17 @@ test('after the wait the failed answer is dropped and no prompt is added', async
  assert.deepEqual(await p, { continue: true, entries: [{ type: 'context_edit', targetId: 'e9', replacement: null }] });
 });
 
+test('a failed answer that is not in the context is not edited: the prompt continues the task', async t => {
+ const c = harness(t);
+ const failed = { role: 'assistant', stopReason: 'error', errorMessage: limit };
+ c.handlers.turn_end({ message: failed, messageEntryId: 'gone' });
+ await c.handlers.agent_end({ messages: [failed] }, c.ctx);
+ const context = { contextEntries: [{ sourceEntry: { id: 'e1' }, messages: [{ role: 'user', content: 'do it' }] }] };
+ const p = c.handlers.agent_before_settle({ outcome: 'error', entries: [], context }, c.ctx);
+ await settle(); c.advance(3 * 3600_000);
+ const r: any = await p; assert.equal(r.continue, true); assert.deepEqual(r.entries.map((e: any) => e.type), ['custom_message']);
+});
+
 test('the notices for people never reach the model, the resume prompt does', t => {
  const h = harness(t); const user = { role: 'user', content: 'x' };
  const notice = { role: 'custom', customType: 'usage-limit-resume', display: true, content: 'limit reached' }, prompt = { ...notice, display: false };
