@@ -827,3 +827,11 @@ test('a short 429 on a plan that is served by extra usage does not stop the retr
  }
  await send(overall('rejected'), window('rejected')); assert.match(h.handlers.message_end({ message: msg }, h.ctx).message.errorMessage, /quota exceeded/);
 });
+
+test('Pi keeps its retries when nobody would wait: after too many limits in a row, or for a reset more than 8 days away', async t => {
+ const h = harness(t); const msg = { role: 'assistant', stopReason: 'error', errorMessage: '429 rate_limit_error' };
+ const marked = async (seconds: number) => { await h.headers(seconds); return h.handlers.message_end({ message: msg }, h.ctx) !== undefined; };
+ assert.equal(await marked(7 * 86400), true); assert.equal(await marked(8 * 86400), false);
+ for (let i = 0; i < 12; i++) { assert.equal(await marked(3600), true, `limit ${i + 1}`); const p = h.error(); await settle(); h.advance(3 * 3600_000); assert.ok(await p, 'it waited'); }
+ assert.equal(await marked(3600), false); assert.equal(await h.error(), undefined, 'it does not wait');
+});

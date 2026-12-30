@@ -341,7 +341,9 @@ export default function (pi: ExtensionAPI, options: Options = {}) {
   if (m?.role !== "assistant" || m.stopReason !== "error" || rpcChild || !limitHeaders || !plan(ctx, ctx.model)) return;
   const err = String(m.errorMessage ?? "");
   const reset = isUsageLimitError(err) ? parseResetHeaders(limitHeaders, new Date(Date.now()), true) : undefined;
-  if (reset && reset - Date.now() > SKIP_RETRIES_MS) return { message: { ...m, errorMessage: err + NO_RETRY_NOTE } };
+  // agent_before_settle does not wait in these cases, so Pi's retries are all there is.
+  if (!reset || attempts >= MAX_CONSECUTIVE || reset + MARGIN_MS - Date.now() > MAX_WAIT_MS) return;
+  if (reset - Date.now() > SKIP_RETRIES_MS) return { message: { ...m, errorMessage: err + NO_RETRY_NOTE } };
  });
  pi.on("agent_end", async (event: any, ctx: any) => {
   try { refreshWindows(ctx); } catch { /* see before_agent_start */ }
