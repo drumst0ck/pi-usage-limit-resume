@@ -178,7 +178,8 @@ export function parseResetHeaders(headers: Record<string, string> | undefined, n
 	let latest: number | undefined, retry: number | undefined, exhausted: number | undefined;
 	let hot: { usage: number; t: number } | undefined, sawUsage = false;
 	for (const [key, v] of Object.entries(lower)) {
-		if (!v) continue;
+		// Extra usage has a reset of its own, up to a month away. The plan works again before that.
+		if (!v || key.includes("-overage-")) continue;
 		const t = resetInstant(key, v, nowMs);
 		if (t === undefined || !Number.isFinite(t) || t <= nowMs) continue;
 		if (latest === undefined || t > latest) latest = t;

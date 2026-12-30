@@ -176,3 +176,9 @@ test('a full window does not set the wait when the headers say that the plan sti
  assert.equal(parseResetHeaders({...full,'anthropic-ratelimit-unified-status':'rejected'},NOW),(sec(NOW.getTime())+4*3600)*1000);
  assert.equal(parseResetHeaders({'x-codex-primary-used-percent':'100','x-codex-primary-reset-after-seconds':'7200','retry-after':'20'},NOW,true),NOW.getTime()+7200_000);
 });
+
+test('the reset of extra usage never sets the wait, the window of the plan does',()=>{
+ const five=sec(NOW.getTime())+4*3600, month=sec(NOW.getTime())+20*86400;
+ assert.equal(parseResetHeaders({'anthropic-ratelimit-unified-status':'rejected','anthropic-ratelimit-unified-5h-status':'rejected','anthropic-ratelimit-unified-5h-reset':String(five),
+  'anthropic-ratelimit-unified-overage-status':'rejected','anthropic-ratelimit-unified-overage-reset':String(month)},NOW),five*1000);
+});
