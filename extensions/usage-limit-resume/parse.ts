@@ -156,6 +156,11 @@ function windowUsage(headers: Record<string, string>, key: string): number | und
 	return Number.isFinite(pct) ? pct / 100 : undefined;
 }
 
+/** Anthropic still lets the plan send requests, as with extra usage: a full window did not cause this error. */
+function planAllowed(headers: Record<string, string>, key: string): boolean {
+	return [headers["anthropic-ratelimit-unified-status"], headers[key.replace(/reset$/, "status")]].some((s) => /^allowed/i.test(s ?? ""));
+}
+
 /**
  * Reset instant (epoch ms) from provider response headers: Anthropic
  * `anthropic-ratelimit-unified-5h-reset`, Codex `x-codex-primary-reset-at`, or `retry-after`.
@@ -181,7 +186,7 @@ export function parseResetHeaders(headers: Record<string, string> | undefined, n
 		const usage = windowUsage(lower, key);
 		if (usage === undefined) continue;
 		sawUsage = true;
-		if (usage >= 1) { if (exhausted === undefined || t > exhausted) exhausted = t; }
+		if (usage >= 1 && !planAllowed(lower, key)) { if (exhausted === undefined || t > exhausted) exhausted = t; }
 		else if (usage >= 0.9 && (!hot || usage > hot.usage)) hot = { usage, t };
 	}
 	if (certain) return exhausted ?? retry;

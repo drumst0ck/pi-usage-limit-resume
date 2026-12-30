@@ -816,3 +816,14 @@ test('a window that is only nearly used up does not stop the retries of Pi', asy
  await send('0.92', 'allowed'); assert.equal(h.handlers.message_end({ message: msg }, h.ctx), undefined);
  await send('1.0', 'rejected'); assert.match(h.handlers.message_end({ message: msg }, h.ctx).message.errorMessage, /quota exceeded/);
 });
+
+test('a short 429 on a plan that is served by extra usage does not stop the retries of Pi', async t => {
+ const h = harness(t); const msg = { role: 'assistant', stopReason: 'error', errorMessage: '429 rate_limit_error' };
+ const send = (overall: Record<string, string>, window: Record<string, string>) => h.handlers.after_provider_response({ status: 429, headers: { 'retry-after': '20', ...overall,
+  'anthropic-ratelimit-unified-5h-utilization': '1.0', 'anthropic-ratelimit-unified-5h-reset': String(sec(Date.now()) + 4 * 3600), ...window } }, h.ctx);
+ const overall = (v: string) => ({ 'anthropic-ratelimit-unified-status': v }), window = (v: string) => ({ 'anthropic-ratelimit-unified-5h-status': v });
+ for (const [o, w] of [[overall('allowed'), {}], [overall('allowed_warning'), window('rejected')], [{}, window('allowed')]]) {
+  await send(o, w); assert.equal(h.handlers.message_end({ message: msg }, h.ctx), undefined, JSON.stringify([o, w]));
+ }
+ await send(overall('rejected'), window('rejected')); assert.match(h.handlers.message_end({ message: msg }, h.ctx).message.errorMessage, /quota exceeded/);
+});
