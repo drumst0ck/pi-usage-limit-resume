@@ -169,3 +169,16 @@ test('per-request token limits are not usage limits (S23 false positives)',()=>{
  assert.equal(isUsageLimitError('Daily limit reached. Resets at 12:00am (UTC)'),true);
  assert.equal(isUsageLimitError('You hit your monthly limit'),true);
 });
+
+test('a full window does not set the wait when the headers say that the plan still allows requests',()=>{
+ const full={'anthropic-ratelimit-unified-5h-utilization':'1.0','anthropic-ratelimit-unified-5h-reset':String(sec(NOW.getTime())+4*3600),'retry-after':'20'};
+ assert.equal(parseResetHeaders({...full,'anthropic-ratelimit-unified-status':'allowed'},NOW),NOW.getTime()+20_000);
+ assert.equal(parseResetHeaders({...full,'anthropic-ratelimit-unified-status':'rejected'},NOW),(sec(NOW.getTime())+4*3600)*1000);
+ assert.equal(parseResetHeaders({'x-codex-primary-used-percent':'100','x-codex-primary-reset-after-seconds':'7200','retry-after':'20'},NOW,true),NOW.getTime()+7200_000);
+});
+
+test('the reset of extra usage never sets the wait, the window of the plan does',()=>{
+ const five=sec(NOW.getTime())+4*3600, month=sec(NOW.getTime())+20*86400;
+ assert.equal(parseResetHeaders({'anthropic-ratelimit-unified-status':'rejected','anthropic-ratelimit-unified-5h-status':'rejected','anthropic-ratelimit-unified-5h-reset':String(five),
+  'anthropic-ratelimit-unified-overage-status':'rejected','anthropic-ratelimit-unified-overage-reset':String(month)},NOW),five*1000);
+});

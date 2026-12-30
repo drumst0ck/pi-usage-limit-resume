@@ -156,6 +156,11 @@ function windowUsage(headers: Record<string, string>, key: string): number | und
 	return Number.isFinite(pct) ? pct / 100 : undefined;
 }
 
+/** Anthropic still lets the plan send requests, as with extra usage: a full window did not cause this error. */
+function planAllowed(headers: Record<string, string>, key: string): boolean {
+	return [headers["anthropic-ratelimit-unified-status"], headers[key.replace(/reset$/, "status")]].some((s) => /^allowed/i.test(s ?? ""));
+}
+
 /**
  * Reset instant (epoch ms) from provider response headers: Anthropic
  * `anthropic-ratelimit-unified-5h-reset`, Codex `x-codex-primary-reset-at`, or `retry-after`.
@@ -163,8 +168,9 @@ function windowUsage(headers: Record<string, string>, key: string): number | und
  * else the most used one at 90% or more. Healthy windows never set the wait, so a weekly reset
  * cannot stretch a 5h limit and a burst limit falls back to probing. Headers that carry no
  * usage information at all keep the older rule: the latest future reset.
+ * With `certain`, only an exhausted window or an explicit retry-after counts, not a guess.
  */
-export function parseResetHeaders(headers: Record<string, string> | undefined, now: Date): number | undefined {
+export function parseResetHeaders(headers: Record<string, string> | undefined, now: Date, certain = false): number | undefined {
 	if (!headers) return undefined;
 	const nowMs = now.getTime();
 	const lower: Record<string, string> = {};
@@ -172,7 +178,8 @@ export function parseResetHeaders(headers: Record<string, string> | undefined, n
 	let latest: number | undefined, retry: number | undefined, exhausted: number | undefined;
 	let hot: { usage: number; t: number } | undefined, sawUsage = false;
 	for (const [key, v] of Object.entries(lower)) {
-		if (!v) continue;
+		// Extra usage has a reset of its own, up to a month away. The plan works again before that.
+		if (!v || key.includes("-overage-")) continue;
 		const t = resetInstant(key, v, nowMs);
 		if (t === undefined || !Number.isFinite(t) || t <= nowMs) continue;
 		if (latest === undefined || t > latest) latest = t;
@@ -180,9 +187,10 @@ export function parseResetHeaders(headers: Record<string, string> | undefined, n
 		const usage = windowUsage(lower, key);
 		if (usage === undefined) continue;
 		sawUsage = true;
-		if (usage >= 1) { if (exhausted === undefined || t > exhausted) exhausted = t; }
+		if (usage >= 1 && !planAllowed(lower, key)) { if (exhausted === undefined || t > exhausted) exhausted = t; }
 		else if (usage >= 0.9 && (!hot || usage > hot.usage)) hot = { usage, t };
 	}
+	if (certain) return exhausted ?? retry;
 	return exhausted ?? retry ?? hot?.t ?? (sawUsage ? undefined : latest);
 }
 

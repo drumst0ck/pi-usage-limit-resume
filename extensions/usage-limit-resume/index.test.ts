@@ -786,3 +786,52 @@ test('a scheduled resume honours a dismissal made in another process (S26)', asy
  h.advance(3600_000 + 91_000); await settle();
  assert.equal(c.sent.length, 0);
 });
+
+test('a far reset is marked so that Pi does not retry it, a near one is left to Pi', async t => {
+ const h = harness(t); const msg = { role: 'assistant', stopReason: 'error', errorMessage: '429 {"type":"error","error":{"type":"rate_limit_error","message":"x"}}' };
+ const NON_RETRYABLE = /quota exceeded/i;   // the wording pi-ai refuses to retry
+ await h.headers(3600);
+ const far = h.handlers.message_end({ message: msg }, h.ctx);
+ assert.match(far.message.errorMessage, NON_RETRYABLE); assert.ok(far.message.errorMessage.startsWith(msg.errorMessage)); assert.equal(far.message.stopReason, 'error');
+ await h.headers(30);
+ assert.equal(h.handlers.message_end({ message: msg }, h.ctx), undefined);
+ await h.headers(3600);
+ assert.equal(h.handlers.message_end({ message: { ...msg, errorMessage: 'Connection error.' } }, h.ctx), undefined);
+ assert.equal(h.handlers.message_end({ message: { role: 'user', content: 'usage limit' } }, h.ctx), undefined);
+});
+
+test('pay-as-you-go keys and RPC hosts keep their retries', async t => {
+ const msg = { role: 'assistant', stopReason: 'error', errorMessage: '429 rate_limit_error' };
+ const h = harness(t);
+ for (const c of [h.child({ apiOnly: ['anthropic'] }), h.child({ argv: ['node', 'pi', '--mode', 'rpc'] })]) {
+  await c.headers(3600);
+  assert.equal(c.handlers.message_end({ message: msg }, c.ctx), undefined);
+ }
+});
+
+test('a window that is only nearly used up does not stop the retries of Pi', async t => {
+ const h = harness(t); const msg = { role: 'assistant', stopReason: 'error', errorMessage: '429 rate_limit_error' };
+ const send = (usage: string, status: string) => h.handlers.after_provider_response({ status: 429, headers: {
+  'anthropic-ratelimit-unified-5h-utilization': usage, 'anthropic-ratelimit-unified-5h-status': status, 'anthropic-ratelimit-unified-5h-reset': String(sec(Date.now()) + 4 * 3600) } }, h.ctx);
+ await send('0.92', 'allowed'); assert.equal(h.handlers.message_end({ message: msg }, h.ctx), undefined);
+ await send('1.0', 'rejected'); assert.match(h.handlers.message_end({ message: msg }, h.ctx).message.errorMessage, /quota exceeded/);
+});
+
+test('a short 429 on a plan that is served by extra usage does not stop the retries of Pi', async t => {
+ const h = harness(t); const msg = { role: 'assistant', stopReason: 'error', errorMessage: '429 rate_limit_error' };
+ const send = (overall: Record<string, string>, window: Record<string, string>) => h.handlers.after_provider_response({ status: 429, headers: { 'retry-after': '20', ...overall,
+  'anthropic-ratelimit-unified-5h-utilization': '1.0', 'anthropic-ratelimit-unified-5h-reset': String(sec(Date.now()) + 4 * 3600), ...window } }, h.ctx);
+ const overall = (v: string) => ({ 'anthropic-ratelimit-unified-status': v }), window = (v: string) => ({ 'anthropic-ratelimit-unified-5h-status': v });
+ for (const [o, w] of [[overall('allowed'), {}], [overall('allowed_warning'), window('rejected')], [{}, window('allowed')]]) {
+  await send(o, w); assert.equal(h.handlers.message_end({ message: msg }, h.ctx), undefined, JSON.stringify([o, w]));
+ }
+ await send(overall('rejected'), window('rejected')); assert.match(h.handlers.message_end({ message: msg }, h.ctx).message.errorMessage, /quota exceeded/);
+});
+
+test('Pi keeps its retries when nobody would wait: after too many limits in a row, or for a reset more than 8 days away', async t => {
+ const h = harness(t); const msg = { role: 'assistant', stopReason: 'error', errorMessage: '429 rate_limit_error' };
+ const marked = async (seconds: number) => { await h.headers(seconds); return h.handlers.message_end({ message: msg }, h.ctx) !== undefined; };
+ assert.equal(await marked(7 * 86400), true); assert.equal(await marked(8 * 86400), false);
+ for (let i = 0; i < 12; i++) { assert.equal(await marked(3600), true, `limit ${i + 1}`); const p = h.error(); await settle(); h.advance(3 * 3600_000); assert.ok(await p, 'it waited'); }
+ assert.equal(await marked(3600), false); assert.equal(await h.error(), undefined, 'it does not wait');
+});

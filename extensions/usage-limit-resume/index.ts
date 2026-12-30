@@ -29,6 +29,10 @@ const MARGIN_MS = 90_000;
 const DISMISS_TOLERANCE_MS = 5 * 60_000;
 const RELEASE_TRUST_MS = 15 * 60_000;
 const RESUME_STALE_MS = 60 * 60_000;
+// Pi's own retries end long before a window this far away resets, so they would only be wasted requests.
+const SKIP_RETRIES_MS = 2 * 60_000;
+// Pi does not retry errors that name an exceeded quota (NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN in pi-ai).
+const NO_RETRY_NOTE = " (quota exceeded: not retried before the reset)";
 const MODEL_LIMIT = /\b(opus|sonnet|haiku)\b[\w\s]{0,20}limit/i;
 const PROBE_MS = [10, 20, 30, 60].map(m => m * 60_000);
 const RESUME_PROMPT = "Provider capacity is available. Continue exactly where you stopped. " +
@@ -330,6 +334,16 @@ export default function (pi: ExtensionAPI, options: Options = {}) {
    lastHeaderSave.set(f, Date.now());
    try { const { checkedAt: _, ...previous } = store.windows(f); store.setWindows(f, { ...previous, ...seen }); } catch { /* Best effort. */ }
   }
+ });
+ // A reset that is far away makes Pi's retries pointless: mark the error so Pi stops at once and the wait starts.
+ pi.on("message_end", (event: any, ctx: any) => {
+  const m = event.message;
+  if (m?.role !== "assistant" || m.stopReason !== "error" || rpcChild || !limitHeaders || !plan(ctx, ctx.model)) return;
+  const err = String(m.errorMessage ?? "");
+  const reset = isUsageLimitError(err) ? parseResetHeaders(limitHeaders, new Date(Date.now()), true) : undefined;
+  // agent_before_settle does not wait in these cases, so Pi's retries are all there is.
+  if (!reset || attempts >= MAX_CONSECUTIVE || reset + MARGIN_MS - Date.now() > MAX_WAIT_MS) return;
+  if (reset - Date.now() > SKIP_RETRIES_MS) return { message: { ...m, errorMessage: err + NO_RETRY_NOTE } };
  });
  pi.on("agent_end", async (event: any, ctx: any) => {
   try { refreshWindows(ctx); } catch { /* see before_agent_start */ }
