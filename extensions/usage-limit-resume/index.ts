@@ -66,6 +66,7 @@ export default function (pi: ExtensionAPI, options: Options = {}) {
  const lastHeaderSave = new Map<Family, number>();
  const refreshing = new Set<Family>();
  let pendingError: string | undefined;
+ let failedEntry: string | undefined;
  let limitHeaders: Record<string, string> | undefined;
  let attempts = 0;
  let resumeAt: number | undefined;
@@ -344,6 +345,14 @@ export default function (pi: ExtensionAPI, options: Options = {}) {
    if (f && plan(ctx, ctx.model)) try { if (!store.cooldownInfo(f).noRelease) store.clearCooldown(f); } catch { /* Best effort. */ }
   }
  });
+ // The notices are for people. In the conversation they would be the last thing the model reads before it goes on.
+ pi.on("context", (event: any) => {
+  const isNotice = (m: any) => m?.role === "custom" && m.customType === "usage-limit-resume" && m.display;
+  if (event.messages.some(isNotice)) return { messages: event.messages.filter((m: any) => !isNotice(m)) };
+ });
+ pi.on("turn_end", (event: any) => {
+  failedEntry = event.message?.role === "assistant" && event.message.stopReason === "error" ? event.messageEntryId : undefined;
+ });
  pi.on("agent_before_settle", async (event: any, ctx: any) => {
   if (event.outcome === "aborted" || ctx.signal?.aborted) return;
   const last = lastAssistant(event.context?.contextMessages ?? []);
@@ -395,7 +404,14 @@ export default function (pi: ExtensionAPI, options: Options = {}) {
   if (sid && !shuttingDown && !ctx.signal?.aborted) try { store.clearPendingResume(sid); } catch { /* Best effort. */ }
   if (resumed) {
    pendingError = undefined;
-   return { continue: true, entries: [{ type: "custom_message", customType: "usage-limit-resume", content: RESUME_PROMPT, display: false }] };
+   // Drop the failed answer and repeat the same request: the model never sees the interruption. The prompt is only
+   // for a conversation that has nothing to answer without it.
+   const all: any[] = event.context?.contextEntries ?? [];
+   const rest = all.filter(e => e.sourceEntry?.id !== failedEntry).flatMap(e => e.messages ?? []);
+   const last = rest.filter((m: any) => m?.role !== "system").at(-1);
+   // Pi rejects an edit of an entry it cannot find, and with it the entries of all other extensions.
+   if (all.some(e => e.sourceEntry?.id === failedEntry) && last && last.role !== "assistant") return { continue: true, entries: [...(event.entries ?? []), { type: "context_edit", targetId: failedEntry, replacement: null }] };
+   return { continue: true, entries: [...(event.entries ?? []), { type: "custom_message", customType: "usage-limit-resume", content: RESUME_PROMPT, display: false }] };
   }
  });
  /** Drops the family's cooldown and remembers, for every process, the saved windows it covered. */
